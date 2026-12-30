@@ -33,6 +33,15 @@ impl Task {
         self.count_day(now.date_naive());
     }
 
+    /// Tasodifan bosilgan "Bajarildi" ni bekor qiladi
+    pub fn uncomplete(&mut self, today: NaiveDate) {
+        self.done_at = None;
+        if self.last_day == Some(today) {
+            self.streak = self.streak.saturating_sub(1);
+            self.last_day = today.pred_opt().filter(|_| self.streak > 0);
+        }
+    }
+
     /// Kecha ham bajarilgan bo'lsa +1, uzilish bo'lsa 1 dan boshlanadi
     fn count_day(&mut self, today: NaiveDate) {
         if self.last_day == Some(today) {
@@ -117,6 +126,20 @@ mod tests {
         task.daily = true;
         assert!(Task::from_line(&task.to_line()).daily);
         assert!(!Task::from_line("\t21:00\tKitob").daily);
+    }
+
+    #[test]
+    fn qaytarish_streakni_tiklaydi() {
+        let day = |d| NaiveDate::from_ymd_opt(2027, 1, d).unwrap();
+        let mut task = Task::new("Kitob", None);
+        task.count_day(day(1));
+        task.count_day(day(2));
+
+        task.uncomplete(day(2));
+        assert_eq!((task.streak, task.last_day), (1, Some(day(1))));
+
+        task.count_day(day(2));
+        assert_eq!(task.streak, 2);
     }
 
     #[test]

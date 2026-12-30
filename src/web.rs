@@ -20,6 +20,8 @@ pub fn run(path: PathBuf) -> io::Result<()> {
         .route("/", get(index))
         .route("/add", post(add))
         .route("/done", post(done))
+        .route("/undo", post(undo))
+        .route("/edit", post(change))
         .route("/remove", post(remove))
         .layer(middleware::from_fn(local_only))
         .with_state(path);
@@ -103,7 +105,7 @@ async fn add(State(path): File, Form(f): Fields) -> Result<Response, StatusCode>
 /// Raqam va matn mos kelsagina topadi: ro'yxat boshqa oynada o'zgargan bo'lishi mumkin
 fn find(tasks: &[Task], f: &HashMap<String, String>) -> Option<usize> {
     let i: usize = f.get("i")?.parse().ok()?;
-    (tasks.get(i)?.title == *f.get("title")?).then_some(i)
+    (tasks.get(i)?.title == *f.get("old")?).then_some(i)
 }
 
 async fn done(State(path): File, Form(f): Fields) -> Result<Redirect, StatusCode> {
@@ -112,6 +114,31 @@ async fn done(State(path): File, Form(f): Fields) -> Result<Redirect, StatusCode
         tasks[i].complete();
     }
     save(&path, &tasks)
+}
+
+async fn undo(State(path): File, Form(f): Fields) -> Result<Redirect, StatusCode> {
+    let mut tasks = load(&path)?;
+    if let Some(i) = find(&tasks, &f) {
+        tasks[i].uncomplete(Local::now().date_naive());
+    }
+    save(&path, &tasks)
+}
+
+async fn change(State(path): File, Form(f): Fields) -> Result<Response, StatusCode> {
+    let field = |name| f.get(name).map(String::as_str).unwrap_or("").trim();
+    let mut tasks = load(&path)?;
+
+    if field("title").is_empty() {
+        let html = Html(page(&tasks, Some("Vazifa matnini yozing")));
+        return Ok((StatusCode::UNPROCESSABLE_ENTITY, html).into_response());
+    }
+    if let Some(i) = find(&tasks, &f) {
+        tasks[i].title = Task::new(field("title"), None).title;
+        tasks[i].time = Task::parse_time(field("time"));
+        tasks[i].daily = f.contains_key("daily");
+        sort(&mut tasks);
+    }
+    Ok(save(&path, &tasks)?.into_response())
 }
 
 async fn remove(State(path): File, Form(f): Fields) -> Result<Redirect, StatusCode> {
@@ -130,65 +157,84 @@ fn escape(text: &str) -> String {
 }
 
 fn page(tasks: &[Task], error: Option<&str>) -> String {
-    let today = Local::now().date_naive();
-    let mut rows = String::new();
+    let now = Local::now();
+    let today = now.date_naive();
+    let left = tasks.iter().filter(|t| t.done_at.is_none()).count();
     let error = error
         .map(|m| format!(r#"<p class="error" role="alert">{}</p>"#, escape(m)))
         .unwrap_or_default();
+    let mut rows = String::new();
 
     for (i, task) in tasks.iter().enumerate() {
         let title = escape(&task.title);
         let time = escape(task.time.as_deref().unwrap_or(""));
+        let checked = if task.daily { "checked" } else { "" };
         let note = if task.daily {
             format!("<small>har kuni, {} kun ketma-ket</small>", task.current_streak(today))
         } else {
             String::new()
         };
         let hidden = format!(
-            r#"<input type="hidden" name="i" value="{i}"><input type="hidden" name="title" value="{title}">"#
+            r#"<input type="hidden" name="i" value="{i}"><input type="hidden" name="old" value="{title}">"#
         );
-        let (class, check) = if task.done_at.is_some() {
-            ("done", r#"<span class="mark">✓</span>"#.to_string())
+        let (class, action, label, mark) = if task.done_at.is_some() {
+            ("done", "/undo", "Qaytarish", "✓")
         } else {
-            ("", format!(r#"<form method="post" action="/done">{hidden}<button>Bajarildi</button></form>"#))
+            ("", "/done", "Bajarildi", "")
         };
         rows.push_str(&format!(
-            r#"<li class="{class}"><time>{time}</time><div><span>{title}</span>{note}</div>{check}<form method="post" action="/remove">{hidden}<button class="quiet">O‘chirish</button></form></li>"#
+            r#"<li class="{class}">
+<form method="post" action="{action}">{hidden}<button class="check" aria-label="{label}" title="{label}">{mark}</button></form>
+<time>{time}</time><div class="text"><span>{title}</span>{note}</div>
+<details><summary>Tahrirlash</summary>
+<form class="row" method="post" action="/edit">{hidden}
+<input type="time" name="time" value="{time}" aria-label="Soat">
+<input name="title" value="{title}" aria-label="Vazifa" required>
+<label><input type="checkbox" name="daily" {checked}> har kuni</label>
+<button>Saqlash</button></form>
+<form method="post" action="/remove">{hidden}<button class="delete">O‘chirish</button></form>
+</details></li>"#
         ));
     }
     if rows.is_empty() {
         rows = "<li>Ro‘yxat bo‘sh. Birinchi vazifani yuqorida qo‘shing.</li>".to_string();
     }
+    let date = now.format("%d.%m.%Y");
 
     format!(
         r#"<!doctype html><html lang="uz"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bugungi ishlar</title>
 <style>
-:root {{ color-scheme: light dark; --bg: light-dark(#f3f6fb, #121a2b); --ink: light-dark(#17233d, #e6ecf7); --line: light-dark(#c5d1e8, #34425f); --blue: light-dark(#1f55c4, #8fb0ff); }}
-body {{ background: var(--bg); color: var(--ink); font: 1rem/1.5 system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }}
-h1 {{ font: 600 2rem Georgia, serif; }}
+:root {{ color-scheme: light dark; --bg: light-dark(#eef3fb, #101828); --paper: light-dark(#fff, #18233a); --ink: light-dark(#17233d, #e6ecf7); --line: light-dark(#cbd8ef, #31405f); --blue: light-dark(#1f55c4, #8fb0ff); --red: light-dark(#b3263a, #ff9aa5); }}
+body {{ background: var(--bg); color: var(--ink); font: 1rem/1.5 system-ui, sans-serif; margin: 0; padding: 2rem 1rem; }}
+main {{ max-width: 42rem; margin: auto; background: var(--paper); border-left: 3px double var(--red); padding: 1.5rem; }}
+h1 {{ font: 600 2.2rem/1.2 Georgia, serif; margin: 0; }}
+header p {{ margin: .25rem 0 1.5rem; }}
 input, button {{ font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: .35rem .6rem; }}
-button {{ color: var(--blue); cursor: pointer; }}
-.add {{ display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }}
-.add [name=title] {{ flex: 1; min-width: 12rem; }}
+button, summary {{ color: var(--blue); cursor: pointer; }}
+.row {{ display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .5rem 0; }}
+.row [name=title] {{ flex: 1; min-width: 10rem; }}
 ul {{ list-style: none; padding: 0; }}
-li {{ display: flex; gap: .75rem; align-items: center; padding: .7rem 0; border-bottom: 1px solid var(--line); }}
+li {{ display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; padding: .75rem 0; border-bottom: 1px solid var(--line); }}
+.check {{ width: 2rem; height: 2rem; padding: 0; border: 2px solid var(--blue); border-radius: 50%; }}
 time {{ width: 3.5rem; color: var(--blue); font-variant-numeric: tabular-nums; }}
-li div {{ flex: 1; min-width: 0; overflow-wrap: anywhere; }}
+.text {{ flex: 1; min-width: 0; overflow-wrap: anywhere; }}
 small {{ display: block; opacity: .7; }}
-.done span {{ text-decoration: line-through; opacity: .6; }}
-.quiet {{ border: 0; }}
-.error {{ color: light-dark(#a11d2d, #ff9aa5); }}
+.done .text span {{ text-decoration: line-through; opacity: .55; }}
+details[open] {{ flex-basis: 100%; }}
+.delete, .error {{ color: var(--red); }}
 </style>
-<h1>Bugungi ishlar</h1>
-<form class="add" method="post" action="/add">
+<main>
+<header><h1>Bugungi ishlar</h1><p>{date}, {left} ta vazifa qoldi</p></header>
+<form class="row" method="post" action="/add">
 <input type="time" name="time" aria-label="Soat">
 <input name="title" placeholder="Nima qilish kerak?" aria-label="Vazifa" required>
 <label><input type="checkbox" name="daily"> har kuni</label>
 <button>Qo‘shish</button>
 </form>
 {error}
-<ul>{rows}</ul>"#
+<ul>{rows}</ul>
+</main>"#
     )
 }
