@@ -1,22 +1,22 @@
 use crate::storage;
-use chrono::{Duration, Local};
+use chrono::{Duration, Local, NaiveDateTime, NaiveTime};
 use std::io;
 use std::path::Path;
 use std::process::Command;
 use std::thread;
 
 pub fn run(path: &Path) -> io::Result<()> {
-    println!("Eslatma yoqildi. To'xtatish uchun Ctrl+C");
+    println!("Eslatma yoqildi");
 
     // bir daqiqa orqadan boshlaymiz: shu daqiqadagi vazifa ham eslatilsin
-    let mut last = (Local::now() - Duration::minutes(1)).format("%H:%M").to_string();
+    let mut last = Local::now().naive_local() - Duration::minutes(1);
 
     loop {
-        let now = Local::now().format("%H:%M").to_string();
+        let now = Local::now().naive_local();
 
         for task in storage::load(path)? {
             let Some(time) = &task.time else { continue };
-            if task.done_at.is_none() && is_due(time, &last, &now) {
+            if task.done_at.is_none() && is_due(time, last, now) {
                 notify(time, &task.title);
             }
         }
@@ -26,14 +26,19 @@ pub fn run(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Vazifa soati oxirgi tekshiruvdan keyin keldimi?
-fn is_due(time: &str, last: &str, now: &str) -> bool {
-    if last <= now {
-        time > last && time <= now
-    } else {
-        // yarim tundan o'tildi
-        time > last || time <= now
+/// Vazifa soati (last, now] oralig'iga tushdimi?
+/// Soat orqaga surilsa, oraliq bo'sh bo'ladi va eslatma chiqmaydi
+fn is_due(time: &str, last: NaiveDateTime, now: NaiveDateTime) -> bool {
+    let Ok(time) = NaiveTime::parse_from_str(time, "%H:%M") else {
+        return false;
+    };
+
+    // shu soat oxirgi marta qachon kelgan: bugunmi yoki kecha
+    let mut due = now.date().and_time(time);
+    if due > now {
+        due -= Duration::days(1);
     }
+    due > last
 }
 
 fn notify(time: &str, title: &str) {
@@ -53,12 +58,32 @@ fn notify(time: &str, title: &str) {
 #[cfg(test)]
 mod tests {
     use super::is_due;
+    use chrono::{NaiveDate, NaiveDateTime};
+
+    fn at(day: u32, h: u32, m: u32) -> NaiveDateTime {
+        NaiveDate::from_ymd_opt(2027, 1, day)
+            .unwrap()
+            .and_hms_opt(h, m, 0)
+            .unwrap()
+    }
 
     #[test]
     fn faqat_bir_marta_eslatadi() {
-        assert!(is_due("21:00", "20:59", "21:00"));
-        assert!(!is_due("21:00", "21:00", "21:00"));
-        assert!(!is_due("22:00", "20:59", "21:00"));
-        assert!(is_due("00:00", "23:59", "00:00"));
+        assert!(is_due("21:00", at(1, 20, 59), at(1, 21, 0)));
+        assert!(!is_due("21:00", at(1, 21, 0), at(1, 21, 0)));
+        assert!(!is_due("22:00", at(1, 20, 59), at(1, 21, 0)));
+    }
+
+    #[test]
+    fn yarim_tundan_otganda_eslatadi() {
+        assert!(is_due("00:00", at(1, 23, 59), at(2, 0, 0)));
+        assert!(is_due("23:59", at(1, 23, 58), at(2, 0, 1)));
+    }
+
+    #[test]
+    fn soat_orqaga_surilsa_jim_turadi() {
+        for time in ["09:00", "20:59", "21:00", "22:00"] {
+            assert!(!is_due(time, at(1, 21, 0), at(1, 20, 59)));
+        }
     }
 }

@@ -1,58 +1,15 @@
 mod storage;
-mod watch;
 mod task;
+mod watch;
+mod web;
 
-use chrono::Local;
 use std::env;
 use std::io;
 use std::path::PathBuf;
 use task::Task;
 
-const HELP: &str = "Ishlatish: todo add [soat] <matn> [--daily] | list | streak | done <raqam> | remove <raqam> | clear | watch";
-
 fn main() -> io::Result<()> {
-    let args: Vec<String> = env::args().skip(1).collect();
-    let file = data_file()?;
-    let mut tasks = storage::load(&file)?;
-    sort(&mut tasks);
-
-    match args.first().map(String::as_str) {
-        Some("add") => match new_task(&args[1..]) {
-            Ok(task) => {
-                tasks.push(task);
-                sort(&mut tasks);
-                storage::save(&file, &tasks)?;
-                println!("Qo'shildi");
-            }
-            Err(message) => println!("{message}"),
-        },
-        Some("list") => list(&tasks),
-        Some("streak") => streak(&tasks),
-        Some("watch") => watch::run(&file)?,
-        Some("done") => match index(args.get(1), tasks.len()) {
-            Some(i) => {
-                tasks[i].complete();
-                storage::save(&file, &tasks)?;
-                println!("Bajarildi: {}", tasks[i].title);
-            }
-            None => println!("Noto'g'ri raqam"),
-        },
-        Some("remove") => match index(args.get(1), tasks.len()) {
-            Some(i) => {
-                let task = tasks.remove(i);
-                storage::save(&file, &tasks)?;
-                println!("O'chirildi: {}", task.title);
-            }
-            None => println!("Noto'g'ri raqam"),
-        },
-        Some("clear") => {
-            storage::save(&file, &[])?;
-            println!("Hamma vazifalar o'chirildi");
-        }
-        _ => println!("{HELP}"),
-    }
-
-    Ok(())
+    web::run(data_file()?)
 }
 
 /// $XDG_DATA_HOME/todo/todo.txt, odatda ~/.local/share/todo/todo.txt
@@ -75,7 +32,7 @@ fn new_task(words: &[String]) -> Result<Task, &'static str> {
     let words: Vec<String> = words.iter().filter(|w| *w != "--daily").cloned().collect();
 
     let Some(first) = words.first() else {
-        return Err(HELP);
+        return Err("Vazifa matnini yozing");
     };
 
     let (time, rest) = match Task::parse_time(first) {
@@ -96,34 +53,4 @@ fn new_task(words: &[String]) -> Result<Task, &'static str> {
 
 fn looks_like_time(text: &str) -> bool {
     text.contains(':') && text.chars().all(|c| c.is_ascii_digit() || c == ':')
-}
-
-/// "1" -> Some(0), mavjud bo'lmagan raqam -> None
-fn index(arg: Option<&String>, len: usize) -> Option<usize> {
-    let n: usize = arg?.parse().ok()?;
-    (1..=len).contains(&n).then(|| n - 1)
-}
-
-fn list(tasks: &[Task]) {
-    if tasks.is_empty() {
-        println!("Ro'yxat bo'sh");
-    }
-
-    for (i, task) in tasks.iter().enumerate() {
-        let mark = if task.done_at.is_some() { "x" } else { " " };
-        let time = task.time.as_deref().unwrap_or("  -  ");
-        let done = match &task.done_at {
-            Some(at) => format!(" (bajarildi: {at})"),
-            None => String::new(),
-        };
-        let repeat = if task.daily { " (har kuni)" } else { "" };
-        println!("{}. [{mark}] {time}  {}{repeat}{done}", i + 1, task.title);
-    }
-}
-
-fn streak(tasks: &[Task]) {
-    let today = Local::now().date_naive();
-    for task in tasks.iter().filter(|t| t.daily) {
-        println!("{}: {} kun", task.title, task.current_streak(today));
-    }
 }
