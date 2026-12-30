@@ -1,4 +1,5 @@
 mod storage;
+mod watch;
 mod task;
 
 use std::env;
@@ -6,7 +7,7 @@ use std::io;
 use task::Task;
 
 const FILE: &str = "todo.txt";
-const HELP: &str = "Ishlatish: todo add [soat] <matn> | list | done <raqam> | remove <raqam> | clear";
+const HELP: &str = "Ishlatish: todo add [soat] <matn> | list | done <raqam> | remove <raqam> | clear | watch";
 
 fn main() -> io::Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -24,6 +25,7 @@ fn main() -> io::Result<()> {
             Err(message) => println!("{message}"),
         },
         Some("list") => list(&tasks),
+        Some("watch") => watch::run(FILE)?,
         Some("done") => match index(args.get(1), tasks.len()) {
             Some(i) => {
                 tasks[i].complete();
