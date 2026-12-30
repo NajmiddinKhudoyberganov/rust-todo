@@ -1,10 +1,12 @@
-use chrono::{Local, NaiveTime};
+use chrono::{Local, NaiveDate, NaiveTime};
 
 pub struct Task {
     pub title: String,
     pub time: Option<String>,
     pub done_at: Option<String>,
     pub daily: bool,
+    pub streak: u32,
+    pub last_day: Option<NaiveDate>,
 }
 
 impl Task {
@@ -14,6 +16,8 @@ impl Task {
             time,
             done_at: None,
             daily: false,
+            streak: 0,
+            last_day: None,
         }
     }
 
@@ -24,7 +28,26 @@ impl Task {
     }
 
     pub fn complete(&mut self) {
-        self.done_at = Some(Local::now().format("%d.%m %H:%M").to_string());
+        let now = Local::now();
+        self.done_at = Some(now.format("%d.%m %H:%M").to_string());
+        self.count_day(now.date_naive());
+    }
+
+    /// Kecha ham bajarilgan bo'lsa +1, uzilish bo'lsa 1 dan boshlanadi
+    fn count_day(&mut self, today: NaiveDate) {
+        if self.last_day == Some(today) {
+            return;
+        }
+        self.streak = self.current_streak(today) + 1;
+        self.last_day = Some(today);
+    }
+
+    /// Oxirgi bajarilgan kun bugun yoki kecha bo'lmasa, zanjir uzilgan
+    pub fn current_streak(&self, today: NaiveDate) -> u32 {
+        let alive = self
+            .last_day
+            .is_some_and(|day| day == today || day.succ_opt() == Some(today));
+        if alive { self.streak } else { 0 }
     }
 
     /// Kundalik vazifa boshqa kuni bajarilgan bo'lsa, yana bajarilmagan bo'ladi
@@ -35,7 +58,8 @@ impl Task {
         }
     }
 
-    /// Qator: done_at<TAB>time<TAB>title, kundalik bo'lsa oxirida <TAB>daily
+    /// Qator: done_at, time, title (TAB bilan).
+    /// Kundalik vazifada yana: daily, streak, oxirgi bajarilgan kun
     pub fn to_line(&self) -> String {
         let mut line = format!(
             "{}\t{}\t{}",
@@ -44,7 +68,8 @@ impl Task {
             self.title
         );
         if self.daily {
-            line.push_str("\tdaily");
+            let day = self.last_day.map(|d| d.to_string()).unwrap_or_default();
+            line.push_str(&format!("\tdaily\t{}\t{day}", self.streak));
         }
         line
     }
@@ -61,6 +86,8 @@ impl Task {
             time: Some(parts[1].to_string()).filter(|s| !s.is_empty()),
             done_at: Some(parts[0].to_string()).filter(|s| !s.is_empty()),
             daily: parts.get(3) == Some(&"daily"),
+            streak: parts.get(4).and_then(|s| s.parse().ok()).unwrap_or(0),
+            last_day: parts.get(5).and_then(|s| s.parse().ok()),
         };
         task.reset_if_new_day(&Local::now().format("%d.%m").to_string());
         task
@@ -90,5 +117,23 @@ mod tests {
         task.daily = true;
         assert!(Task::from_line(&task.to_line()).daily);
         assert!(!Task::from_line("\t21:00\tKitob").daily);
+    }
+
+    #[test]
+    fn ketma_ket_kunlarni_sanaydi() {
+        let day = |d| NaiveDate::from_ymd_opt(2027, 1, d).unwrap();
+        let mut task = Task::new("Kitob", None);
+        task.daily = true;
+
+        task.count_day(day(1));
+        task.count_day(day(1));
+        task.count_day(day(2));
+        assert_eq!(task.streak, 2);
+        assert_eq!(Task::from_line(&task.to_line()).last_day, Some(day(2)));
+        assert_eq!(task.current_streak(day(3)), 2);
+        assert_eq!(task.current_streak(day(4)), 0);
+
+        task.count_day(day(5));
+        assert_eq!(task.streak, 1);
     }
 }
