@@ -5,14 +5,15 @@ mod task;
 use chrono::Local;
 use std::env;
 use std::io;
+use std::path::PathBuf;
 use task::Task;
 
-const FILE: &str = "todo.txt";
 const HELP: &str = "Ishlatish: todo add [soat] <matn> [--daily] | list | streak | done <raqam> | remove <raqam> | clear | watch";
 
 fn main() -> io::Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
-    let mut tasks = storage::load(FILE)?;
+    let file = data_file()?;
+    let mut tasks = storage::load(&file)?;
     sort(&mut tasks);
 
     match args.first().map(String::as_str) {
@@ -20,18 +21,18 @@ fn main() -> io::Result<()> {
             Ok(task) => {
                 tasks.push(task);
                 sort(&mut tasks);
-                storage::save(FILE, &tasks)?;
+                storage::save(&file, &tasks)?;
                 println!("Qo'shildi");
             }
             Err(message) => println!("{message}"),
         },
         Some("list") => list(&tasks),
         Some("streak") => streak(&tasks),
-        Some("watch") => watch::run(FILE)?,
+        Some("watch") => watch::run(&file)?,
         Some("done") => match index(args.get(1), tasks.len()) {
             Some(i) => {
                 tasks[i].complete();
-                storage::save(FILE, &tasks)?;
+                storage::save(&file, &tasks)?;
                 println!("Bajarildi: {}", tasks[i].title);
             }
             None => println!("Noto'g'ri raqam"),
@@ -39,19 +40,29 @@ fn main() -> io::Result<()> {
         Some("remove") => match index(args.get(1), tasks.len()) {
             Some(i) => {
                 let task = tasks.remove(i);
-                storage::save(FILE, &tasks)?;
+                storage::save(&file, &tasks)?;
                 println!("O'chirildi: {}", task.title);
             }
             None => println!("Noto'g'ri raqam"),
         },
         Some("clear") => {
-            storage::save(FILE, &[])?;
+            storage::save(&file, &[])?;
             println!("Hamma vazifalar o'chirildi");
         }
         _ => println!("{HELP}"),
     }
 
     Ok(())
+}
+
+/// $XDG_DATA_HOME/todo/todo.txt, odatda ~/.local/share/todo/todo.txt
+fn data_file() -> io::Result<PathBuf> {
+    let dir = env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+        .ok_or_else(|| io::Error::other("HOME topilmadi"))?;
+    Ok(dir.join("todo/todo.txt"))
 }
 
 /// Soati borlar oldin (erta soatdan), soatsizlar oxirida

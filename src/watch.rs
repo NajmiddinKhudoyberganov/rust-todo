@@ -1,10 +1,11 @@
 use crate::storage;
 use chrono::{Duration, Local};
 use std::io;
+use std::path::Path;
 use std::process::Command;
 use std::thread;
 
-pub fn run(path: &str) -> io::Result<()> {
+pub fn run(path: &Path) -> io::Result<()> {
     println!("Eslatma yoqildi. To'xtatish uchun Ctrl+C");
 
     // bir daqiqa orqadan boshlaymiz: shu daqiqadagi vazifa ham eslatilsin

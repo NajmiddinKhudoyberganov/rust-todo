@@ -1,8 +1,9 @@
 use crate::task::Task;
 use std::fs;
 use std::io;
+use std::path::Path;
 
-pub fn load(path: &str) -> io::Result<Vec<Task>> {
+pub fn load(path: &Path) -> io::Result<Vec<Task>> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(text
             .lines()
@@ -14,7 +15,13 @@ pub fn load(path: &str) -> io::Result<Vec<Task>> {
     }
 }
 
-pub fn save(path: &str, tasks: &[Task]) -> io::Result<()> {
+pub fn save(path: &Path, tasks: &[Task]) -> io::Result<()> {
     let lines: Vec<String> = tasks.iter().map(Task::to_line).collect();
-    fs::write(path, lines.join("\n"))
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    // avval vaqtinchalik faylga yozamiz, keyin almashtiramiz
+    let tmp = path.with_extension("tmp");
+    fs::write(&tmp, lines.join("\n"))?;
+    fs::rename(&tmp, path)
 }
