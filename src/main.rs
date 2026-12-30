@@ -1,46 +1,100 @@
+mod storage;
 mod task;
 
 use std::env;
-use std::fs;
+use std::io;
+use task::Task;
 
 const FILE: &str = "todo.txt";
+const HELP: &str = "Ishlatish: todo add [soat] <matn> | list | done <raqam> | remove <raqam> | clear";
 
-fn main() {
+fn main() -> io::Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
-    let mut tasks: Vec<String> = fs::read_to_string(FILE)
-        .unwrap_or_default()
-        .lines()
-        .map(String::from)
-        .collect();
+    let mut tasks = storage::load(FILE)?;
+    sort(&mut tasks);
 
     match args.first().map(String::as_str) {
-        Some("add") if args.len() > 1 => {
-            tasks.push(args[1..].join(" "));
-            save(&tasks);
-            println!("Qo'shildi");
-        }
+        Some("add") => match new_task(&args[1..]) {
+            Ok(task) => {
+                tasks.push(task);
+                sort(&mut tasks);
+                storage::save(FILE, &tasks)?;
+                println!("Qo'shildi");
+            }
+            Err(message) => println!("{message}"),
+        },
+        Some("list") => list(&tasks),
+        Some("done") => match index(args.get(1), tasks.len()) {
+            Some(i) => {
+                tasks[i].complete();
+                storage::save(FILE, &tasks)?;
+                println!("Bajarildi: {}", tasks[i].title);
+            }
+            None => println!("Noto'g'ri raqam"),
+        },
+        Some("remove") => match index(args.get(1), tasks.len()) {
+            Some(i) => {
+                let task = tasks.remove(i);
+                storage::save(FILE, &tasks)?;
+                println!("O'chirildi: {}", task.title);
+            }
+            None => println!("Noto'g'ri raqam"),
+        },
         Some("clear") => {
-            tasks.clear();
-            save(&tasks);
+            storage::save(FILE, &[])?;
             println!("Hamma vazifalar o'chirildi");
         }
-        Some("list") => {
-            for (i, task) in tasks.iter().enumerate() {
-                println!("{}. {}", i + 1, task);
-            }
-        }
-        Some("done") => match args.get(1).and_then(|s| s.parse::<usize>().ok()) {
-            Some(n) if n >= 1 && n <= tasks.len() => {
-                let task = tasks.remove(n - 1);
-                save(&tasks);
-                println!("Bajarildi: {task}");
-            }
-            _ => println!("Noto'g'ri raqam"),
-        },
-        _ => println!("Ishlatish: todo add <matn> | list | done <raqam> | clear"),
+        _ => println!("{HELP}"),
     }
+
+    Ok(())
 }
 
-fn save(tasks: &[String]) {
-    fs::write(FILE, tasks.join("\n")).expect("Faylga yozib bo'lmadi");
+/// Soati borlar oldin (erta soatdan), soatsizlar oxirida
+fn sort(tasks: &mut [Task]) {
+    tasks.sort_by_key(|t| (t.time.is_none(), t.time.clone()));
+}
+
+fn new_task(words: &[String]) -> Result<Task, &'static str> {
+    let Some(first) = words.first() else {
+        return Err(HELP);
+    };
+
+    let (time, rest) = match Task::parse_time(first) {
+        Some(time) => (Some(time), &words[1..]),
+        None if looks_like_time(first) => return Err("Noto'g'ri soat, masalan: 21:00"),
+        None => (None, words),
+    };
+
+    let title = rest.join(" ");
+    if title.trim().is_empty() {
+        return Err("Vazifa matnini yozing");
+    }
+    Ok(Task::new(&title, time))
+}
+
+fn looks_like_time(text: &str) -> bool {
+    text.contains(':') && text.chars().all(|c| c.is_ascii_digit() || c == ':')
+}
+
+/// "1" -> Some(0), mavjud bo'lmagan raqam -> None
+fn index(arg: Option<&String>, len: usize) -> Option<usize> {
+    let n: usize = arg?.parse().ok()?;
+    (1..=len).contains(&n).then(|| n - 1)
+}
+
+fn list(tasks: &[Task]) {
+    if tasks.is_empty() {
+        println!("Ro'yxat bo'sh");
+    }
+
+    for (i, task) in tasks.iter().enumerate() {
+        let mark = if task.done_at.is_some() { "x" } else { " " };
+        let time = task.time.as_deref().unwrap_or("  -  ");
+        let done = match &task.done_at {
+            Some(at) => format!(" (bajarildi: {at})"),
+            None => String::new(),
+        };
+        println!("{}. [{mark}] {time}  {}{done}", i + 1, task.title);
+    }
 }
