@@ -7,7 +7,7 @@ use std::io;
 use task::Task;
 
 const FILE: &str = "todo.txt";
-const HELP: &str = "Ishlatish: todo add [soat] <matn> | list | done <raqam> | remove <raqam> | clear | watch";
+const HELP: &str = "Ishlatish: todo add [soat] <matn> [--daily] | list | done <raqam> | remove <raqam> | clear | watch";
 
 fn main() -> io::Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -58,6 +58,9 @@ fn sort(tasks: &mut [Task]) {
 }
 
 fn new_task(words: &[String]) -> Result<Task, &'static str> {
+    let daily = words.iter().any(|w| w == "--daily");
+    let words: Vec<String> = words.iter().filter(|w| *w != "--daily").cloned().collect();
+
     let Some(first) = words.first() else {
         return Err(HELP);
     };
@@ -65,14 +68,17 @@ fn new_task(words: &[String]) -> Result<Task, &'static str> {
     let (time, rest) = match Task::parse_time(first) {
         Some(time) => (Some(time), &words[1..]),
         None if looks_like_time(first) => return Err("Noto'g'ri soat, masalan: 21:00"),
-        None => (None, words),
+        None => (None, &words[..]),
     };
 
     let title = rest.join(" ");
     if title.trim().is_empty() {
         return Err("Vazifa matnini yozing");
     }
-    Ok(Task::new(&title, time))
+
+    let mut task = Task::new(&title, time);
+    task.daily = daily;
+    Ok(task)
 }
 
 fn looks_like_time(text: &str) -> bool {
@@ -97,6 +103,7 @@ fn list(tasks: &[Task]) {
             Some(at) => format!(" (bajarildi: {at})"),
             None => String::new(),
         };
-        println!("{}. [{mark}] {time}  {}{done}", i + 1, task.title);
+        let repeat = if task.daily { " (har kuni)" } else { "" };
+        println!("{}. [{mark}] {time}  {}{repeat}{done}", i + 1, task.title);
     }
 }
