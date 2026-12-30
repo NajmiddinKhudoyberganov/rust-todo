@@ -1,5 +1,5 @@
-use crate::{auth, new_task, sort, storage, task::Task, watch};
-use axum::extract::{Form, Request, State};
+use crate::{auth, new_task, sort, storage::{self, List}, task::Task, watch};
+use axum::extract::{Extension, Form, Request};
 use axum::http::{header, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
@@ -11,19 +11,18 @@ use std::io;
 use std::path::PathBuf;
 
 const ADDR: &str = "127.0.0.1:3000";
-type File = State<PathBuf>;
+type File = Extension<List>;
 type Fields = Form<HashMap<String, String>>;
 
 pub fn run(path: PathBuf) -> io::Result<()> {
-    let reminders = path.clone();
+    let reminders = path.with_file_name("users.db");
     let app = Router::new()
         .route("/", get(index))
         .route("/add", post(add))
         .route("/done", post(done))
         .route("/undo", post(undo))
         .route("/edit", post(change))
-        .route("/remove", post(remove))
-        .with_state(path.clone());
+        .route("/remove", post(remove));
 
     let db = path.with_file_name("users.db");
     if let Some(dir) = db.parent() {
@@ -72,22 +71,22 @@ async fn local_only(request: Request, next: Next) -> Response {
     }
 }
 
-fn load(path: &PathBuf) -> Result<Vec<Task>, StatusCode> {
+fn load(path: &List) -> Result<Vec<Task>, StatusCode> {
     let mut tasks = storage::load(path).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     sort(&mut tasks);
     Ok(tasks)
 }
 
-fn save(path: &PathBuf, tasks: &[Task]) -> Result<Redirect, StatusCode> {
+fn save(path: &List, tasks: &[Task]) -> Result<Redirect, StatusCode> {
     storage::save(path, tasks).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Redirect::to("/"))
 }
 
-async fn index(State(path): File) -> Result<Html<String>, StatusCode> {
+async fn index(Extension(path): File) -> Result<Html<String>, StatusCode> {
     Ok(Html(page(&load(&path)?, None)))
 }
 
-async fn add(State(path): File, Form(f): Fields) -> Result<Response, StatusCode> {
+async fn add(Extension(path): File, Form(f): Fields) -> Result<Response, StatusCode> {
     let field = |name| f.get(name).map(String::as_str).unwrap_or("");
     let mut words: Vec<String> = Vec::new();
     if !field("time").is_empty() {
@@ -117,7 +116,7 @@ fn find(tasks: &[Task], f: &HashMap<String, String>) -> Option<usize> {
     (tasks.get(i)?.title == *f.get("old")?).then_some(i)
 }
 
-async fn done(State(path): File, Form(f): Fields) -> Result<Redirect, StatusCode> {
+async fn done(Extension(path): File, Form(f): Fields) -> Result<Redirect, StatusCode> {
     let mut tasks = load(&path)?;
     if let Some(i) = find(&tasks, &f) {
         tasks[i].complete();
@@ -125,7 +124,7 @@ async fn done(State(path): File, Form(f): Fields) -> Result<Redirect, StatusCode
     save(&path, &tasks)
 }
 
-async fn undo(State(path): File, Form(f): Fields) -> Result<Redirect, StatusCode> {
+async fn undo(Extension(path): File, Form(f): Fields) -> Result<Redirect, StatusCode> {
     let mut tasks = load(&path)?;
     if let Some(i) = find(&tasks, &f) {
         tasks[i].uncomplete(Local::now().date_naive());
@@ -133,7 +132,7 @@ async fn undo(State(path): File, Form(f): Fields) -> Result<Redirect, StatusCode
     save(&path, &tasks)
 }
 
-async fn change(State(path): File, Form(f): Fields) -> Result<Response, StatusCode> {
+async fn change(Extension(path): File, Form(f): Fields) -> Result<Response, StatusCode> {
     let field = |name| f.get(name).map(String::as_str).unwrap_or("").trim();
     let mut tasks = load(&path)?;
 
@@ -150,7 +149,7 @@ async fn change(State(path): File, Form(f): Fields) -> Result<Response, StatusCo
     Ok(save(&path, &tasks)?.into_response())
 }
 
-async fn remove(State(path): File, Form(f): Fields) -> Result<Redirect, StatusCode> {
+async fn remove(Extension(path): File, Form(f): Fields) -> Result<Redirect, StatusCode> {
     let mut tasks = load(&path)?;
     if let Some(i) = find(&tasks, &f) {
         tasks.remove(i);

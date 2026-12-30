@@ -5,6 +5,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
+use crate::storage::List;
 use axum::Router;
 use rusqlite::Connection;
 use std::collections::HashMap;
@@ -14,11 +15,12 @@ type Db = State<PathBuf>;
 type Fields = Form<HashMap<String, String>>;
 const COOKIE: &str = "HttpOnly; SameSite=Strict; Path=/";
 
-fn open(path: &Path) -> rusqlite::Result<Connection> {
+pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     let db = Connection::open(path)?;
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS users (name TEXT PRIMARY KEY, hash TEXT NOT NULL);
-         CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, name TEXT NOT NULL);",
+         CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, name TEXT NOT NULL);
+         CREATE TABLE IF NOT EXISTS tasks (user TEXT NOT NULL, line TEXT NOT NULL);",
     )?;
     Ok(db)
 }
@@ -41,18 +43,18 @@ fn token(headers: &HeaderMap) -> Option<String> {
 }
 
 /// Kirmagan odamni kirish sahifasiga yuboradi
-pub async fn require(State(path): Db, request: Request, next: Next) -> Response {
-    let logged_in = token(request.headers()).is_some_and(|t| {
-        open(&path)
-            .and_then(|db| db.query_row("SELECT 1 FROM sessions WHERE token = ?1", [t], |_| Ok(())))
-            .is_ok()
+pub async fn require(State(path): Db, mut request: Request, next: Next) -> Response {
+    let user: Option<String> = token(request.headers()).and_then(|t| {
+        let db = open(&path).ok()?;
+        db.query_row("SELECT name FROM sessions WHERE token = ?1", [t], |r| r.get(0)).ok()
     });
 
-    if logged_in {
-        next.run(request).await
-    } else {
-        Redirect::to("/login").into_response()
-    }
+    let Some(user) = user else {
+        return Redirect::to("/login").into_response();
+    };
+    // handlerlar faqat shu odamning ro'yxati bilan ishlaydi
+    request.extensions_mut().insert(List { db: path, user });
+    next.run(request).await
 }
 
 fn start_session(db: &Connection, name: &str) -> Result<Response, StatusCode> {

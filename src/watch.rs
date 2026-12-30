@@ -1,11 +1,11 @@
-use crate::storage;
+use crate::storage::{self, List};
 use chrono::{Duration, Local, NaiveDateTime, NaiveTime};
 use std::io;
 use std::path::Path;
 use std::process::Command;
 use std::thread;
 
-pub fn run(path: &Path) -> io::Result<()> {
+pub fn run(db: &Path) -> io::Result<()> {
     println!("Eslatma yoqildi");
 
     // bir daqiqa orqadan boshlaymiz: shu daqiqadagi vazifa ham eslatilsin
@@ -14,7 +14,12 @@ pub fn run(path: &Path) -> io::Result<()> {
     loop {
         let now = Local::now().naive_local();
 
-        for task in storage::load(path)? {
+        // eslatmalar faqat kompyuter egasiga
+        let tasks = match storage::owner(db)? {
+            Some(user) => storage::load(&List { db: db.to_path_buf(), user })?,
+            None => Vec::new(),
+        };
+        for task in tasks {
             let Some(time) = &task.time else { continue };
             if task.done_at.is_none() && is_due(time, last, now) {
                 notify(time, &task.title);
