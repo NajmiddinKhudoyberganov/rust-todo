@@ -43,22 +43,40 @@ pub async fn stats(Extension(list): Extension<List>) -> Result<Html<String>, Sta
     Ok(layout("Statistika", &body))
 }
 
-fn profile_page(user: &str, message: &str) -> Html<String> {
-    let body = format!(
-        r#"<p>{user}</p>
-<h2>Parolni o‘zgartirish</h2><p role="alert">{message}</p>
+fn profile_page(list: &List, message: &str) -> Result<Html<String>, StatusCode> {
+    let db = auth::open(&list.db).map_err(fail)?;
+    // Google ismi bo'lsa o'sha, bo'lmasa email
+    let (hash, name): (String, String) = db
+        .query_row(
+            "SELECT hash, COALESCE(full_name, name) FROM users
+             LEFT JOIN names ON email = name WHERE name = ?1",
+            [&list.user],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(fail)?;
+
+    // Google orqali kiradiganlarda parol yo'q
+    let password = if hash == "google" {
+        String::new()
+    } else {
+        format!(
+            r#"<h2>Parolni o‘zgartirish</h2><p role="alert">{message}</p>
 <form class="row" method="post" action="/profile">
 <input type="password" name="old" placeholder="Eski parol" aria-label="Eski parol" required>
 <input type="password" name="new" placeholder="Yangi parol" aria-label="Yangi parol" required>
-<button>Saqlash</button></form>
+<button>Saqlash</button></form>"#
+        )
+    };
+    let body = format!(
+        r#"<p>{name}</p>{password}
 <form method="post" action="/logout"><button>Chiqish</button></form>"#,
-        user = escape(user),
+        name = escape(&name),
     );
-    layout("Profil", &body)
+    Ok(layout("Profil", &body))
 }
 
-pub async fn profile(Extension(list): Extension<List>) -> Html<String> {
-    profile_page(&list.user, "")
+pub async fn profile(Extension(list): Extension<List>) -> Result<Html<String>, StatusCode> {
+    profile_page(&list, "")
 }
 
 pub async fn change_password(
@@ -71,14 +89,14 @@ pub async fn change_password(
         .query_row("SELECT hash FROM users WHERE name = ?1", [&list.user], |r| r.get(0))
         .map_err(fail)?;
     let Ok(parsed) = PasswordHash::new(&hash) else {
-        return Ok(profile_page(&list.user, "Siz Google orqali kirasiz, parol yo‘q").into_response());
+        return Ok(profile_page(&list, "Siz Google orqali kirasiz, parol yo‘q")?.into_response());
     };
 
     if Argon2::default().verify_password(field("old").as_bytes(), &parsed).is_err() {
-        return Ok(profile_page(&list.user, "Eski parol noto‘g‘ri").into_response());
+        return Ok(profile_page(&list, "Eski parol noto‘g‘ri")?.into_response());
     }
     if field("new").chars().count() < 8 {
-        return Ok(profile_page(&list.user, "Yangi parol kamida 8 ta belgi bo‘lsin").into_response());
+        return Ok(profile_page(&list, "Yangi parol kamida 8 ta belgi bo‘lsin")?.into_response());
     }
 
     let salt = SaltString::generate(&mut OsRng);

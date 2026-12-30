@@ -39,7 +39,7 @@ pub async fn start() -> Result<Response, StatusCode> {
             ("client_id", id.as_str()),
             ("redirect_uri", redirect_uri().as_str()),
             ("response_type", "code"),
-            ("scope", "openid email"),
+            ("scope", "openid email profile"),
             ("state", state.as_str()),
             ("prompt", "select_account"),
         ],
@@ -99,6 +99,11 @@ pub async fn callback(
         }
         // "google" xesh emas, shuning uchun parol bilan kirib bo'lmaydi
         db.execute("INSERT INTO users VALUES (?1, 'google')", [&email]).map_err(fail)?;
+    }
+    // ism har kirishda yangilanadi
+    if let Some(name) = info["name"].as_str() {
+        db.execute("INSERT OR REPLACE INTO names VALUES (?1, ?2)", [email.as_str(), name])
+            .map_err(fail)?;
     }
     let session = auth::start_session(&db, &email)?;
     Ok((AppendHeaders([(header::SET_COOKIE, "state=; Max-Age=0; Path=/")]), session).into_response())

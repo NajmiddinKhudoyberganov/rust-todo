@@ -39,7 +39,8 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS users (name TEXT PRIMARY KEY, hash TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, name TEXT NOT NULL);
-         CREATE TABLE IF NOT EXISTS tasks (user TEXT NOT NULL, line TEXT NOT NULL);",
+         CREATE TABLE IF NOT EXISTS tasks (user TEXT NOT NULL, line TEXT NOT NULL);
+         CREATE TABLE IF NOT EXISTS names (email TEXT PRIMARY KEY, full_name TEXT NOT NULL);",
     )?;
     Ok(db)
 }
