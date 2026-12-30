@@ -73,7 +73,7 @@ fn save(path: &PathBuf, tasks: &[Task]) -> Result<Redirect, StatusCode> {
 }
 
 async fn index(State(path): File) -> Result<Html<String>, StatusCode> {
-    Ok(Html(page(&load(&path)?)))
+    Ok(Html(page(&load(&path)?, None)))
 }
 
 async fn add(State(path): File, Form(f): Fields) -> Result<Response, StatusCode> {
@@ -87,10 +87,14 @@ async fn add(State(path): File, Form(f): Fields) -> Result<Response, StatusCode>
         words.push("--daily".to_string());
     }
 
-    let Ok(task) = new_task(&words) else {
-        return Ok(Redirect::to("/").into_response());
-    };
     let mut tasks = load(&path)?;
+    let task = match new_task(&words) {
+        Ok(task) => task,
+        Err(message) => {
+            let html = Html(page(&tasks, Some(message)));
+            return Ok((StatusCode::UNPROCESSABLE_ENTITY, html).into_response());
+        }
+    };
     tasks.push(task);
     sort(&mut tasks);
     Ok(save(&path, &tasks)?.into_response())
@@ -125,9 +129,12 @@ fn escape(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-fn page(tasks: &[Task]) -> String {
+fn page(tasks: &[Task], error: Option<&str>) -> String {
     let today = Local::now().date_naive();
     let mut rows = String::new();
+    let error = error
+        .map(|m| format!(r#"<p class="error" role="alert">{}</p>"#, escape(m)))
+        .unwrap_or_default();
 
     for (i, task) in tasks.iter().enumerate() {
         let title = escape(&task.title);
@@ -172,6 +179,7 @@ li div {{ flex: 1; min-width: 0; overflow-wrap: anywhere; }}
 small {{ display: block; opacity: .7; }}
 .done span {{ text-decoration: line-through; opacity: .6; }}
 .quiet {{ border: 0; }}
+.error {{ color: light-dark(#a11d2d, #ff9aa5); }}
 </style>
 <h1>Bugungi ishlar</h1>
 <form class="add" method="post" action="/add">
@@ -180,6 +188,7 @@ small {{ display: block; opacity: .7; }}
 <label><input type="checkbox" name="daily"> har kuni</label>
 <button>Qo‘shish</button>
 </form>
+{error}
 <ul>{rows}</ul>"#
     )
 }
