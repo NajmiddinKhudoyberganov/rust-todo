@@ -1,3 +1,4 @@
+mod auth;
 mod storage;
 mod task;
 mod watch;

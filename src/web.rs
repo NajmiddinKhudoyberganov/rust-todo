@@ -1,4 +1,4 @@
-use crate::{new_task, sort, storage, task::Task, watch};
+use crate::{auth, new_task, sort, storage, task::Task, watch};
 use axum::extract::{Form, Request, State};
 use axum::http::{header, Method, StatusCode};
 use axum::middleware::{self, Next};
@@ -23,8 +23,17 @@ pub fn run(path: PathBuf) -> io::Result<()> {
         .route("/undo", post(undo))
         .route("/edit", post(change))
         .route("/remove", post(remove))
-        .layer(middleware::from_fn(local_only))
-        .with_state(path);
+        .with_state(path.clone());
+
+    let db = path.with_file_name("users.db");
+    if let Some(dir) = db.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    // vazifa sahifalari faqat kirganlarga ochiq
+    let app = app
+        .route_layer(middleware::from_fn_with_state(db.clone(), auth::require))
+        .merge(auth::routes(db))
+        .layer(middleware::from_fn(local_only));
 
     // bitta oqim va handlerlarda await yo'q: fayl bilan so'rovlar navbat bilan ishlaydi
     tokio::runtime::Builder::new_current_thread()
@@ -226,7 +235,8 @@ details[open] {{ flex-basis: 100%; }}
 .delete, .error {{ color: var(--red); }}
 </style>
 <main>
-<header><h1>Bugungi ishlar</h1><p>{date}, {left} ta vazifa qoldi</p></header>
+<header><h1>Bugungi ishlar</h1><p>{date}, {left} ta vazifa qoldi</p>
+<form method="post" action="/logout"><button>Chiqish</button></form></header>
 <form class="row" method="post" action="/add">
 <input type="time" name="time" aria-label="Soat">
 <input name="title" placeholder="Nima qilish kerak?" aria-label="Vazifa" required>
