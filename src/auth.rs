@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 type Db = State<PathBuf>;
 type Fields = Form<HashMap<String, String>>;
-const COOKIE: &str = "HttpOnly; SameSite=Strict; Path=/";
+const COOKIE: &str = "HttpOnly; SameSite=Lax; Path=/";
 
 const MAX_TRIES: u32 = 5;
 const LOCK: Duration = Duration::from_secs(15 * 60);
@@ -53,6 +53,8 @@ pub fn routes(db: PathBuf) -> Router {
         .route("/login", get(login_page).post(login))
         .route("/register", get(register_page).post(register))
         .route("/logout", post(logout))
+        .route("/google", get(crate::google::start))
+        .route("/google/callback", get(crate::google::callback))
         .with_state(db)
 }
 
@@ -76,13 +78,26 @@ pub async fn require(State(path): Db, mut request: Request, next: Next) -> Respo
     next.run(request).await
 }
 
-fn start_session(db: &Connection, name: &str) -> Result<Response, StatusCode> {
+/// Internetda cookie faqat HTTPS orqali yuriladi
+fn secure() -> &'static str {
+    if std::env::var_os("TODO_HOST").is_some() { "; Secure" } else { "" }
+}
+
+/// Internetda ro'yxatdan o'tish faqat taklif kodi bilan
+fn invited(code: &str) -> bool {
+    match std::env::var("TODO_INVITE") {
+        Ok(expected) if !expected.is_empty() => code == expected,
+        _ => std::env::var_os("TODO_HOST").is_none(),
+    }
+}
+
+pub fn start_session(db: &Connection, name: &str) -> Result<Response, StatusCode> {
     let mut bytes = [0u8; 32];
     OsRng.fill_bytes(&mut bytes);
     let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     db.execute("INSERT INTO sessions VALUES (?1, ?2)", [&token, name]).map_err(fail)?;
 
-    let cookie = format!("session={token}; Max-Age=2592000; {COOKIE}");
+    let cookie = format!("session={token}; Max-Age=2592000; {COOKIE}{}", secure());
     Ok(([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response())
 }
 
@@ -90,8 +105,14 @@ async fn register(State(path): Db, Form(f): Fields) -> Result<Response, StatusCo
     let field = |k| f.get(k).map(String::as_str).unwrap_or("");
     let (name, password) = (field("name").trim().to_lowercase(), field("password"));
 
-    if name.is_empty() || password.chars().count() < 8 {
-        return Ok(form(true, "Ism kiriting, parol kamida 8 ta belgi bo'lsin"));
+    if crate::google::keys().is_some() {
+        return Ok(form(true, "Yangi profil faqat Google orqali ochiladi"));
+    }
+    if !invited(field("invite")) {
+        return Ok(form(true, "Taklif kodi noto'g'ri"));
+    }
+    if !name.contains('@') || password.chars().count() < 8 {
+        return Ok(form(true, "Email kiriting, parol kamida 8 ta belgi bo'lsin"));
     }
 
     let salt = SaltString::generate(&mut OsRng);
@@ -105,7 +126,7 @@ async fn register(State(path): Db, Form(f): Fields) -> Result<Response, StatusCo
         .execute("INSERT OR IGNORE INTO users VALUES (?1, ?2)", [&name, &hash])
         .map_err(fail)?;
     if added == 0 {
-        return Ok(form(true, "Bu ism band"));
+        return Ok(form(true, "Bu email band"));
     }
     start_session(&db, &name)
 }
@@ -113,6 +134,9 @@ async fn register(State(path): Db, Form(f): Fields) -> Result<Response, StatusCo
 async fn login(State(path): Db, Form(f): Fields) -> Result<Response, StatusCode> {
     let field = |k| f.get(k).map(String::as_str).unwrap_or("");
     let name = field("name").trim().to_lowercase();
+    if crate::google::keys().is_some() {
+        return Ok(form(false, ""));
+    }
     let allowed = {
         let mut guard = TRIES.lock().map_err(fail)?;
         allow(guard.get_or_insert_default(), &name, Instant::now())
@@ -132,7 +156,7 @@ async fn login(State(path): Db, Form(f): Fields) -> Result<Response, StatusCode>
     });
 
     if !correct {
-        return Ok(form(false, "Ism yoki parol noto'g'ri"));
+        return Ok(form(false, "Email yoki parol noto'g'ri"));
     }
     // to'g'ri kirdi: hisob noldan boshlanadi
     if let Some(tries) = TRIES.lock().map_err(fail)?.as_mut() {
@@ -166,24 +190,38 @@ fn form(register: bool, error: &str) -> Response {
     } else {
         ("Kirish", "/login", "/register", "Ro'yxatdan o'tish")
     };
+    let invite = if register {
+        r#"<input name="invite" placeholder="Taklif kodi" aria-label="Taklif kodi">"#
+    } else {
+        ""
+    };
+    if crate::google::keys().is_some() {
+        return Html(format!(
+            r#"<!doctype html><html lang="uz"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kirish</title>
+<style>{}</style>
+<main><h1>Kirish</h1><p>{error}</p><p><a href="/google">Google orqali kirish</a></p></main>"#,
+            crate::pages::STYLE
+        ))
+        .into_response();
+    }
     Html(format!(
         r#"<!doctype html><html lang="uz"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
-<style>
-:root {{ color-scheme: light dark; }}
-body {{ font: 1rem/1.5 system-ui, sans-serif; max-width: 20rem; margin: 4rem auto; padding: 0 1rem; }}
-h1 {{ font-family: Georgia, serif; }}
-input, button {{ font: inherit; display: block; box-sizing: border-box; width: 100%; margin: .5rem 0; padding: .5rem; }}
-</style>
+<style>{style}</style>
+<main>
 <h1>{title}</h1>
 <p role="alert">{error}</p>
-<form method="post" action="{action}">
-<input name="name" placeholder="Ism" aria-label="Ism" required>
+<form class="row" method="post" action="{action}">
+<input name="name" placeholder="Email" aria-label="Email" autocomplete="username" required>
 <input type="password" name="password" placeholder="Parol" aria-label="Parol" required>
+{invite}
 <button>{title}</button>
 </form>
-<a href="{link}">{other}</a>"#
+<a href="{link}">{other}</a></main>"#,
+        style = crate::pages::STYLE
     ))
     .into_response()
 }

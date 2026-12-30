@@ -1,4 +1,6 @@
 mod auth;
+mod google;
+mod pages;
 mod storage;
 mod task;
 mod watch;

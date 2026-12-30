@@ -1,4 +1,4 @@
-use crate::{auth, new_task, sort, storage::{self, List}, task::Task, watch};
+use crate::{auth, pages, new_task, sort, storage::{self, List}, task::Task, watch};
 use axum::extract::{Extension, Form, Request};
 use axum::http::{header, Method, StatusCode};
 use axum::middleware::{self, Next};
@@ -19,6 +19,8 @@ pub fn run(path: PathBuf) -> io::Result<()> {
     let app = Router::new()
         .route("/", get(index))
         .route("/add", post(add))
+        .route("/stats", get(pages::stats))
+        .route("/profile", get(pages::profile).post(pages::change_password))
         .route("/done", post(done))
         .route("/undo", post(undo))
         .route("/edit", post(change))
@@ -56,12 +58,17 @@ async fn local_only(request: Request, next: Next) -> Response {
     let allowed = {
         let text = |name| request.headers().get(name).and_then(|v| v.to_str().ok());
         let local = |host: &str| host == ADDR || host == "localhost:3000";
+        // internetdagi manzil, masalan ism.duckdns.org
+        let public = std::env::var("TODO_HOST").ok();
+        let public = public.as_deref();
 
-        text(header::HOST).is_some_and(local)
+        text(header::HOST).is_some_and(|h| local(h) || Some(h) == public)
             && (request.method() != Method::POST
                 || text(header::ORIGIN)
-                    .and_then(|o| o.strip_prefix("http://"))
-                    .is_some_and(local))
+                    .is_some_and(|o| {
+                        o.strip_prefix("http://").is_some_and(local)
+                            || public.is_some() && o.strip_prefix("https://") == public
+                    }))
     };
 
     if allowed {
@@ -157,7 +164,7 @@ async fn remove(Extension(path): File, Form(f): Fields) -> Result<Redirect, Stat
     save(&path, &tasks)
 }
 
-fn escape(text: &str) -> String {
+pub fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -213,29 +220,9 @@ fn page(tasks: &[Task], error: Option<&str>) -> String {
         r#"<!doctype html><html lang="uz"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bugungi ishlar</title>
-<style>
-:root {{ color-scheme: light dark; --bg: light-dark(#eef3fb, #101828); --paper: light-dark(#fff, #18233a); --ink: light-dark(#17233d, #e6ecf7); --line: light-dark(#cbd8ef, #31405f); --blue: light-dark(#1f55c4, #8fb0ff); --red: light-dark(#b3263a, #ff9aa5); }}
-body {{ background: var(--bg); color: var(--ink); font: 1rem/1.5 system-ui, sans-serif; margin: 0; padding: 2rem 1rem; }}
-main {{ max-width: 42rem; margin: auto; background: var(--paper); border-left: 3px double var(--red); padding: 1.5rem; }}
-h1 {{ font: 600 2.2rem/1.2 Georgia, serif; margin: 0; }}
-header p {{ margin: .25rem 0 1.5rem; }}
-input, button {{ font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: .35rem .6rem; }}
-button, summary {{ color: var(--blue); cursor: pointer; }}
-.row {{ display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .5rem 0; }}
-.row [name=title] {{ flex: 1; min-width: 10rem; }}
-ul {{ list-style: none; padding: 0; }}
-li {{ display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; padding: .75rem 0; border-bottom: 1px solid var(--line); }}
-.check {{ width: 2rem; height: 2rem; padding: 0; border: 2px solid var(--blue); border-radius: 50%; }}
-time {{ width: 3.5rem; color: var(--blue); font-variant-numeric: tabular-nums; }}
-.text {{ flex: 1; min-width: 0; overflow-wrap: anywhere; }}
-small {{ display: block; opacity: .7; }}
-.done .text span {{ text-decoration: line-through; opacity: .55; }}
-details[open] {{ flex-basis: 100%; }}
-.delete, .error {{ color: var(--red); }}
-</style>
-<main>
-<header><h1>Bugungi ishlar</h1><p>{date}, {left} ta vazifa qoldi</p>
-<form method="post" action="/logout"><button>Chiqish</button></form></header>
+<style>{style}</style>
+<main>{nav}
+<header><h1>Bugungi ishlar</h1><p>{date}, {left} ta vazifa qoldi</p></header>
 <form class="row" method="post" action="/add">
 <input type="time" name="time" aria-label="Soat">
 <input name="title" placeholder="Nima qilish kerak?" aria-label="Vazifa" required>
@@ -244,6 +231,8 @@ details[open] {{ flex-basis: 100%; }}
 </form>
 {error}
 <ul>{rows}</ul>
-</main>"#
+</main>"#,
+        style = pages::STYLE,
+        nav = pages::NAV
     )
 }
