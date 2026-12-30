@@ -10,10 +10,29 @@ use axum::Router;
 use rusqlite::Connection;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 type Db = State<PathBuf>;
 type Fields = Form<HashMap<String, String>>;
 const COOKIE: &str = "HttpOnly; SameSite=Strict; Path=/";
+
+const MAX_TRIES: u32 = 5;
+const LOCK: Duration = Duration::from_secs(15 * 60);
+/// ism -> (xato urinishlar soni, oxirgi urinish vaqti)
+type Tries = HashMap<String, (u32, Instant)>;
+static TRIES: Mutex<Option<Tries>> = Mutex::new(None);
+
+/// Urinishni hisoblaydi; 15 daqiqada 5 tadan oshsa false
+fn allow(tries: &mut Tries, name: &str, now: Instant) -> bool {
+    tries.retain(|_, (_, last)| now.duration_since(*last) < LOCK);
+    let entry = tries.entry(name.to_string()).or_insert((0, now));
+    if entry.0 >= MAX_TRIES {
+        return false;
+    }
+    *entry = (entry.0 + 1, now);
+    true
+}
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     let db = Connection::open(path)?;
@@ -94,6 +113,13 @@ async fn register(State(path): Db, Form(f): Fields) -> Result<Response, StatusCo
 async fn login(State(path): Db, Form(f): Fields) -> Result<Response, StatusCode> {
     let field = |k| f.get(k).map(String::as_str).unwrap_or("");
     let name = field("name").trim().to_lowercase();
+    let allowed = {
+        let mut guard = TRIES.lock().map_err(fail)?;
+        allow(guard.get_or_insert_default(), &name, Instant::now())
+    };
+    if !allowed {
+        return Ok(form(false, "Juda ko'p urinish. 15 daqiqadan keyin qayta kiring"));
+    }
     let db = open(&path).map_err(fail)?;
 
     let hash: Option<String> = db
@@ -107,6 +133,10 @@ async fn login(State(path): Db, Form(f): Fields) -> Result<Response, StatusCode>
 
     if !correct {
         return Ok(form(false, "Ism yoki parol noto'g'ri"));
+    }
+    // to'g'ri kirdi: hisob noldan boshlanadi
+    if let Some(tries) = TRIES.lock().map_err(fail)?.as_mut() {
+        tries.remove(&name);
     }
     start_session(&db, &name)
 }
@@ -156,4 +186,20 @@ input, button {{ font: inherit; display: block; box-sizing: border-box; width: 1
 <a href="{link}">{other}</a>"#
     ))
     .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn besh_urinishdan_keyin_bloklaydi() {
+        let (mut tries, start) = (Tries::new(), Instant::now());
+        for _ in 0..MAX_TRIES {
+            assert!(allow(&mut tries, "ali", start));
+        }
+        assert!(!allow(&mut tries, "ali", start));
+        assert!(allow(&mut tries, "vali", start));
+        assert!(allow(&mut tries, "ali", start + LOCK));
+    }
 }
