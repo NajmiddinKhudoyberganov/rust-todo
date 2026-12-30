@@ -2,12 +2,13 @@ mod storage;
 mod watch;
 mod task;
 
+use chrono::Local;
 use std::env;
 use std::io;
 use task::Task;
 
 const FILE: &str = "todo.txt";
-const HELP: &str = "Ishlatish: todo add [soat] <matn> [--daily] | list | done <raqam> | remove <raqam> | clear | watch";
+const HELP: &str = "Ishlatish: todo add [soat] <matn> [--daily] | list | streak | done <raqam> | remove <raqam> | clear | watch";
 
 fn main() -> io::Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -25,6 +26,7 @@ fn main() -> io::Result<()> {
             Err(message) => println!("{message}"),
         },
         Some("list") => list(&tasks),
+        Some("streak") => streak(&tasks),
         Some("watch") => watch::run(FILE)?,
         Some("done") => match index(args.get(1), tasks.len()) {
             Some(i) => {
@@ -105,5 +107,12 @@ fn list(tasks: &[Task]) {
         };
         let repeat = if task.daily { " (har kuni)" } else { "" };
         println!("{}. [{mark}] {time}  {}{repeat}{done}", i + 1, task.title);
+    }
+}
+
+fn streak(tasks: &[Task]) {
+    let today = Local::now().date_naive();
+    for task in tasks.iter().filter(|t| t.daily) {
+        println!("{}: {} kun", task.title, task.current_streak(today));
     }
 }
