@@ -17,6 +17,11 @@ fn main() {
             save(&tasks);
             println!("Qo'shildi");
         }
+        Some("clear") => {
+            tasks.clear();
+            save(&tasks);
+            println!("Hamma vazifalar o'chirildi");
+        }
         Some("list") => {
             for (i, task) in tasks.iter().enumerate() {
                 println!("{}. {}", i + 1, task);
@@ -30,7 +35,7 @@ fn main() {
             }
             _ => println!("Noto'g'ri raqam"),
         },
-        _ => println!("Ishlatish: todo add <matn> | list | done <raqam>"),
+        _ => println!("Ishlatish: todo add <matn> | list | done <raqam> | clear"),
     }
 }
 
